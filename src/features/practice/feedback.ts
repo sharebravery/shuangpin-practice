@@ -1,4 +1,3 @@
-import { isAcceptedPrefix } from "@/lib/shuangpin/validate";
 import type { GeneratedQuestion } from "@/lib/shuangpin/generate-question";
 
 export type KeyTone = "typed" | "error";
@@ -28,7 +27,7 @@ export interface TraceFeedback {
 export interface KeyboardFeedbackModel {
   /** 逐位按键状态列表 */
   positions: PositionFeedback[];
-  /** 独立的引导定位，不与按键状态互斥 */
+  /** 独立的引导定位，不与按键 status 互斥 */
   guide: GuideFeedback | null;
   /** 聚合到物理按键上的视觉色调（优先级 error > typed） */
   keycaps: Record<string, KeyTone>;
@@ -40,6 +39,13 @@ export interface PracticeEchoKey {
   key: string;
   isError: boolean;
   position: number;
+  revision: number;
+}
+
+export interface WrongKeyFeedback {
+  position: number;
+  key: string;
+  revision: number;
 }
 
 export interface PracticeFeedbackState {
@@ -56,11 +62,10 @@ export interface PracticeFeedbackState {
 }
 
 export interface CreateFeedbackOptions {
-  status: string;
   question: GeneratedQuestion | null;
   phraseIndex: number;
-  input: string;
-  lastAttempt: string;
+  confirmedInput: string;
+  wrongKeyFeedback: WrongKeyFeedback | null;
   traceKeys: string[];
 }
 
@@ -83,11 +88,10 @@ function aggregateKeycaps(positions: PositionFeedback[]): Record<string, KeyTone
 }
 
 export function createPracticeFeedback({
-  status,
   question,
   phraseIndex,
-  input,
-  lastAttempt,
+  confirmedInput,
+  wrongKeyFeedback,
   traceKeys,
 }: CreateFeedbackOptions): PracticeFeedbackState {
   const canonicalCode =
@@ -96,28 +100,48 @@ export function createPracticeFeedback({
       : (question?.answer ?? "");
   const canonicalChars = canonicalCode.split("");
 
-  const acceptedAnswers =
-    question?.kind === "phrase"
-      ? (question.charAccepted[phraseIndex] ?? [])
-      : (question?.accepted ?? []);
+  // 1. 存在当前错误按键反馈
+  if (wrongKeyFeedback !== null) {
+    const errorPos = wrongKeyFeedback.position;
+    const errorKey = wrongKeyFeedback.key;
+    const revision = wrongKeyFeedback.revision;
 
-  // 1. 错题反馈展示态：已提交错误尝试，且用户尚未开始键入新的输入
-  const isWrongFeedback = status === "wrong" && input === "" && lastAttempt !== "";
+    const confirmedChars = confirmedInput.slice(0, errorPos).split("");
+    const confirmedPositions: PositionFeedback[] = confirmedChars.map((key, position) => ({
+      position,
+      key,
+      status: "typed",
+    }));
+    const wrongPosition: PositionFeedback = {
+      position: errorPos,
+      key: errorKey,
+      status: "error",
+    };
+    const positions = [...confirmedPositions, wrongPosition];
 
-  if (isWrongFeedback) {
-    const attemptChars = lastAttempt.split("").slice(0, 2);
+    const echoKeys: PracticeEchoKey[] = [
+      ...confirmedChars.map((key, position) => ({
+        key,
+        position,
+        isError: false,
+        revision: 0,
+      })),
+      {
+        key: errorKey,
+        position: errorPos,
+        isError: true,
+        revision,
+      },
+    ];
 
-    const isPos0Valid = isAcceptedPrefix(attemptChars[0] ?? "", acceptedAnswers);
-    const isPos1Valid =
-      isPos0Valid && isAcceptedPrefix(lastAttempt.slice(0, 2), acceptedAnswers);
-
-    const posErrors = [!isPos0Valid, !isPos1Valid];
-    const firstErrorIndex = !isPos0Valid ? 0 : 1;
-    const currentCorrectKey = canonicalChars[firstErrorIndex] ?? "";
+    const currentCorrectKey = canonicalChars[errorPos] ?? "";
+    const guide: GuideFeedback | null = currentCorrectKey
+      ? { position: errorPos, key: currentCorrectKey }
+      : null;
 
     const breakdown =
-      question?.kind === "character" && firstErrorIndex >= 0
-        ? firstErrorIndex === 0
+      question?.kind === "character" && errorPos >= 0
+        ? errorPos === 0
           ? question.breakdown.initial
             ? `${displayPart(question.breakdown.initial)}→${question.breakdown.initialKey}`
             : ""
@@ -126,26 +150,10 @@ export function createPracticeFeedback({
             : ""
         : "";
 
-    const echoKeys: PracticeEchoKey[] = attemptChars.map((key, position) => ({
-      key,
-      position,
-      isError: Boolean(posErrors[position]),
-    }));
-
-    const positions: PositionFeedback[] = attemptChars.map((key, position) => ({
-      position,
-      key,
-      status: posErrors[position] ? "error" : "typed",
-    }));
-
-    const guide: GuideFeedback | null = currentCorrectKey
-      ? { position: firstErrorIndex, key: currentCorrectKey }
-      : null;
-
-    const tracePoints: TraceFeedbackPoint[] = attemptChars.map((key, position) => ({
-      position,
-      key,
-      isError: Boolean(posErrors[position]),
+    const tracePoints: TraceFeedbackPoint[] = positions.map((item) => ({
+      position: item.position,
+      key: item.key,
+      isError: item.status === "error",
     }));
 
     return {
@@ -165,24 +173,25 @@ export function createPracticeFeedback({
     };
   }
 
-  // 2. 正常键入态（包括初次输入与 retry 过程中的输入）
-  if (input !== "") {
-    const inputChars = input.split("").slice(0, 2);
-    const echoKeys: PracticeEchoKey[] = inputChars.map((key, position) => ({
-      key,
-      position,
-      isError: false,
-    }));
-
+  // 2. 正常输入状态（confirmed valid prefix 非空）
+  if (confirmedInput !== "") {
+    const inputChars = confirmedInput.split("").slice(0, 2);
     const positions: PositionFeedback[] = inputChars.map((key, position) => ({
       position,
       key,
       status: "typed",
     }));
 
-    const tracePoints: TraceFeedbackPoint[] = inputChars.map((key, position) => ({
-      position,
+    const echoKeys: PracticeEchoKey[] = inputChars.map((key, position) => ({
       key,
+      position,
+      isError: false,
+      revision: 0,
+    }));
+
+    const tracePoints: TraceFeedbackPoint[] = positions.map((item) => ({
+      position: item.position,
+      key: item.key,
       isError: false,
     }));
 
@@ -211,9 +220,9 @@ export function createPracticeFeedback({
       status: "typed",
     }));
 
-    const tracePoints: TraceFeedbackPoint[] = traceKeys.slice(0, 2).map((key, position) => ({
-      position,
-      key,
+    const tracePoints: TraceFeedbackPoint[] = positions.map((item) => ({
+      position: item.position,
+      key: item.key,
       isError: false,
     }));
 

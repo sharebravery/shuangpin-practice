@@ -31,15 +31,13 @@ const mockFenQuestion: GeneratedQuestion = {
   },
 };
 
-
 describe("createPracticeFeedback", () => {
   it("idle state: clean feedback", () => {
     const feedback = createPracticeFeedback({
-      status: "answering",
       question: mockCharacterQuestion,
       phraseIndex: 0,
-      input: "",
-      lastAttempt: "",
+      confirmedInput: "",
+      wrongKeyFeedback: null,
       traceKeys: [],
     });
 
@@ -56,16 +54,15 @@ describe("createPracticeFeedback", () => {
 
   it("active typing: normal 1st key typed", () => {
     const feedback = createPracticeFeedback({
-      status: "answering",
       question: mockCharacterQuestion,
       phraseIndex: 0,
-      input: "r",
-      lastAttempt: "",
+      confirmedInput: "r",
+      wrongKeyFeedback: null,
       traceKeys: ["r"],
     });
 
     expect(feedback.isWrongFeedback).toBe(false);
-    expect(feedback.echoKeys).toEqual([{ key: "r", position: 0, isError: false }]);
+    expect(feedback.echoKeys).toEqual([{ key: "r", position: 0, isError: false, revision: 0 }]);
     expect(feedback.currentCorrectKey).toBe("");
     expect(feedback.breakdown).toBe("");
     expect(feedback.keyboardFeedback.positions).toEqual([
@@ -81,16 +78,15 @@ describe("createPracticeFeedback", () => {
 
   it("first key wrong: hints only 1st key and breakdown", () => {
     const feedback = createPracticeFeedback({
-      status: "wrong",
       question: mockCharacterQuestion,
       phraseIndex: 0,
-      input: "",
-      lastAttempt: "e",
+      confirmedInput: "",
+      wrongKeyFeedback: { position: 0, key: "e", revision: 1 },
       traceKeys: ["e"],
     });
 
     expect(feedback.isWrongFeedback).toBe(true);
-    expect(feedback.echoKeys).toEqual([{ key: "e", position: 0, isError: true }]);
+    expect(feedback.echoKeys).toEqual([{ key: "e", position: 0, isError: true, revision: 1 }]);
     expect(feedback.currentCorrectKey).toBe("r");
     expect(feedback.breakdown).toBe("r→r");
     expect(feedback.keyboardFeedback.positions).toEqual([
@@ -106,16 +102,15 @@ describe("createPracticeFeedback", () => {
 
   it("retry typing 1st key: dismisses wrong feedback and does not leak 2nd key", () => {
     const feedback = createPracticeFeedback({
-      status: "wrong", // store status is still wrong
       question: mockCharacterQuestion,
       phraseIndex: 0,
-      input: "r", // user started retry
-      lastAttempt: "",
+      confirmedInput: "r",
+      wrongKeyFeedback: null,
       traceKeys: ["r"],
     });
 
     expect(feedback.isWrongFeedback).toBe(false);
-    expect(feedback.echoKeys).toEqual([{ key: "r", position: 0, isError: false }]);
+    expect(feedback.echoKeys).toEqual([{ key: "r", position: 0, isError: false, revision: 0 }]);
     expect(feedback.currentCorrectKey).toBe("");
     expect(feedback.breakdown).toBe("");
     expect(feedback.keyboardFeedback.positions).toEqual([
@@ -128,18 +123,17 @@ describe("createPracticeFeedback", () => {
 
   it("retry 2nd key wrong: 1st key typed, 2nd key error, hints 2nd canonical key", () => {
     const feedback = createPracticeFeedback({
-      status: "wrong",
       question: mockCharacterQuestion,
       phraseIndex: 0,
-      input: "",
-      lastAttempt: "rk",
+      confirmedInput: "r",
+      wrongKeyFeedback: { position: 1, key: "k", revision: 1 },
       traceKeys: ["r", "k"],
     });
 
     expect(feedback.isWrongFeedback).toBe(true);
     expect(feedback.echoKeys).toEqual([
-      { key: "r", position: 0, isError: false },
-      { key: "k", position: 1, isError: true },
+      { key: "r", position: 0, isError: false, revision: 0 },
+      { key: "k", position: 1, isError: true, revision: 1 },
     ]);
     expect(feedback.currentCorrectKey).toBe("f");
     expect(feedback.breakdown).toBe("en→f");
@@ -158,18 +152,17 @@ describe("createPracticeFeedback", () => {
 
   it("ff target with fk input: f is typed tone, k is error tone, and f has independent guide", () => {
     const feedback = createPracticeFeedback({
-      status: "wrong",
       question: mockFenQuestion,
       phraseIndex: 0,
-      input: "",
-      lastAttempt: "fk",
+      confirmedInput: "f",
+      wrongKeyFeedback: { position: 1, key: "k", revision: 1 },
       traceKeys: ["f", "k"],
     });
 
     expect(feedback.isWrongFeedback).toBe(true);
     expect(feedback.echoKeys).toEqual([
-      { key: "f", position: 0, isError: false },
-      { key: "k", position: 1, isError: true },
+      { key: "f", position: 0, isError: false, revision: 0 },
+      { key: "k", position: 1, isError: true, revision: 1 },
     ]);
     expect(feedback.currentCorrectKey).toBe("f");
     expect(feedback.breakdown).toBe("en→f");
@@ -177,9 +170,7 @@ describe("createPracticeFeedback", () => {
       { position: 0, key: "f", status: "typed" },
       { position: 1, key: "k", status: "error" },
     ]);
-    // Guide is on position 1 key 'f'
     expect(feedback.keyboardFeedback.guide).toEqual({ position: 1, key: "f" });
-    // Keycap 'f' keeps typed tone, not overwritten by correct status
     expect(feedback.keyboardFeedback.keycaps).toEqual({ f: "typed", k: "error" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
       { position: 0, key: "f", isError: false },
@@ -189,18 +180,17 @@ describe("createPracticeFeedback", () => {
 
   it("repeated-key code in input: 'rr' for 'rf' sets tone error > typed for 'r'", () => {
     const feedback = createPracticeFeedback({
-      status: "wrong",
       question: mockCharacterQuestion,
       phraseIndex: 0,
-      input: "",
-      lastAttempt: "rr",
+      confirmedInput: "r",
+      wrongKeyFeedback: { position: 1, key: "r", revision: 1 },
       traceKeys: ["r", "r"],
     });
 
     expect(feedback.isWrongFeedback).toBe(true);
     expect(feedback.echoKeys).toEqual([
-      { key: "r", position: 0, isError: false },
-      { key: "r", position: 1, isError: true },
+      { key: "r", position: 0, isError: false, revision: 0 },
+      { key: "r", position: 1, isError: true, revision: 1 },
     ]);
     expect(feedback.currentCorrectKey).toBe("f");
     expect(feedback.breakdown).toBe("en→f");
@@ -209,7 +199,6 @@ describe("createPracticeFeedback", () => {
       { position: 1, key: "r", status: "error" },
     ]);
     expect(feedback.keyboardFeedback.guide).toEqual({ position: 1, key: "f" });
-    // Aggregation priority error > typed makes keycap 'r' error
     expect(feedback.keyboardFeedback.keycaps).toEqual({ r: "error" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
       { position: 0, key: "r", isError: false },
