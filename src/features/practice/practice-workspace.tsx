@@ -269,13 +269,15 @@ export function PracticeWorkspace() {
       ? lastAttempt.split("")
       : [];
 
+  const currentErrorIndex = showingWrongAttempt
+    ? echoKeys.findIndex((key, index) => key !== answerChars[index])
+    : -1;
+  const currentCorrectKey =
+    currentErrorIndex >= 0 ? (answerChars[currentErrorIndex] ?? "") : "";
   const errorKeys = showingWrongAttempt
     ? echoKeys.filter((key, index) => key !== answerChars[index])
     : [];
-  const correctKeys =
-    status === "wrong"
-      ? answerChars.filter((key) => !errorKeys.includes(key))
-      : [];
+  const correctKeys = currentCorrectKey ? [currentCorrectKey] : [];
   const traceErrorIndexes = showingWrongAttempt
     ? echoKeys
         .map((key, index) => (key !== answerChars[index] ? index : -1))
@@ -283,16 +285,15 @@ export function PracticeWorkspace() {
     : [];
 
   const breakdown =
-    status === "wrong" && question?.kind === "character"
-      ? [
-          question.breakdown.initial
-            ? `${displayPart(question.breakdown.initial)}→${question.breakdown.initialKey}`
-            : "",
-          question.breakdown.final
-            ? `${displayPart(question.breakdown.final)}→${question.breakdown.finalKey}`
-            : "",
-        ].filter(Boolean)
-      : [];
+    status === "wrong" && question?.kind === "character" && currentErrorIndex >= 0
+      ? currentErrorIndex === 0
+        ? question.breakdown.initial
+          ? `${displayPart(question.breakdown.initial)}→${question.breakdown.initialKey}`
+          : ""
+        : question.breakdown.final
+          ? `${displayPart(question.breakdown.final)}→${question.breakdown.finalKey}`
+          : ""
+      : "";
 
   return (
     <div
@@ -340,14 +341,19 @@ export function PracticeWorkspace() {
         </div>
 
         <div className="flex h-[18px] items-center justify-center font-mono text-[0.68rem] text-muted-foreground">
-          {status === "wrong" && (
-            <span>
+          {status === "wrong" && currentCorrectKey && (
+            <span data-wrong-feedback>
               正确&nbsp;
-              <span className="font-semibold text-[var(--correct)]">
-                {answerChars.join(" ")}
+              <span
+                data-current-correct-key
+                className="font-semibold text-[var(--correct)]"
+              >
+                {currentCorrectKey}
               </span>
-              {breakdown.length > 0 && (
-                <span className="ml-2 text-muted-foreground/80">· {breakdown.join(" · ")}</span>
+              {breakdown && (
+                <span data-current-breakdown className="ml-2 text-muted-foreground/80">
+                  · {breakdown}
+                </span>
               )}
             </span>
           )}
