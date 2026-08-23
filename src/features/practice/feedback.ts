@@ -1,16 +1,22 @@
 import { isAcceptedPrefix } from "@/lib/shuangpin/validate";
 import type { GeneratedQuestion } from "@/lib/shuangpin/generate-question";
 
-export type KeyFeedbackStatus = "typed" | "correct" | "error";
+export type KeyTone = "typed" | "error";
 
-export interface KeycapFeedback {
-  status?: KeyFeedbackStatus;
-  hasGuide?: boolean;
+export interface PositionFeedback {
+  position: number;
+  key: string;
+  status: KeyTone;
+}
+
+export interface GuideFeedback {
+  position: number;
+  key: string;
 }
 
 export interface TraceFeedbackPoint {
-  key: string;
   position: number;
+  key: string;
   isError: boolean;
 }
 
@@ -20,7 +26,13 @@ export interface TraceFeedback {
 }
 
 export interface KeyboardFeedbackModel {
-  keycaps: Record<string, KeycapFeedback>;
+  /** 逐位按键状态列表 */
+  positions: PositionFeedback[];
+  /** 独立的引导定位，不与按键状态互斥 */
+  guide: GuideFeedback | null;
+  /** 聚合到物理按键上的视觉色调（优先级 error > typed） */
+  keycaps: Record<string, KeyTone>;
+  /** 逐位轨迹几何数据 */
   trace: TraceFeedback;
 }
 
@@ -54,6 +66,20 @@ export interface CreateFeedbackOptions {
 
 function displayPart(value: string): string {
   return value.replaceAll("v", "ü");
+}
+
+/**
+ * 聚合逐位按键状态到物理键帽上，优先级规则为 error > typed
+ */
+function aggregateKeycaps(positions: PositionFeedback[]): Record<string, KeyTone> {
+  const result: Record<string, KeyTone> = {};
+  for (const item of positions) {
+    if (result[item.key] === "error") {
+      continue;
+    }
+    result[item.key] = item.status;
+  }
+  return result;
 }
 
 export function createPracticeFeedback({
@@ -106,25 +132,19 @@ export function createPracticeFeedback({
       isError: Boolean(posErrors[position]),
     }));
 
-    const keycaps: Record<string, KeycapFeedback> = {};
+    const positions: PositionFeedback[] = attemptChars.map((key, position) => ({
+      position,
+      key,
+      status: posErrors[position] ? "error" : "typed",
+    }));
 
-    attemptChars.forEach((key, position) => {
-      const isError = Boolean(posErrors[position]);
-      keycaps[key] = {
-        status: isError ? "error" : "typed",
-      };
-    });
-
-    if (currentCorrectKey) {
-      keycaps[currentCorrectKey] = {
-        status: "correct",
-        hasGuide: true,
-      };
-    }
+    const guide: GuideFeedback | null = currentCorrectKey
+      ? { position: firstErrorIndex, key: currentCorrectKey }
+      : null;
 
     const tracePoints: TraceFeedbackPoint[] = attemptChars.map((key, position) => ({
-      key,
       position,
+      key,
       isError: Boolean(posErrors[position]),
     }));
 
@@ -134,7 +154,9 @@ export function createPracticeFeedback({
       currentCorrectKey,
       breakdown,
       keyboardFeedback: {
-        keycaps,
+        positions,
+        guide,
+        keycaps: aggregateKeycaps(positions),
         trace: {
           points: tracePoints,
           hasError: true,
@@ -152,14 +174,15 @@ export function createPracticeFeedback({
       isError: false,
     }));
 
-    const keycaps: Record<string, KeycapFeedback> = {};
-    inputChars.forEach((key) => {
-      keycaps[key] = { status: "typed" };
-    });
+    const positions: PositionFeedback[] = inputChars.map((key, position) => ({
+      position,
+      key,
+      status: "typed",
+    }));
 
     const tracePoints: TraceFeedbackPoint[] = inputChars.map((key, position) => ({
-      key,
       position,
+      key,
       isError: false,
     }));
 
@@ -169,7 +192,9 @@ export function createPracticeFeedback({
       currentCorrectKey: "",
       breakdown: "",
       keyboardFeedback: {
-        keycaps,
+        positions,
+        guide: null,
+        keycaps: aggregateKeycaps(positions),
         trace: {
           points: tracePoints,
           hasError: false,
@@ -180,14 +205,15 @@ export function createPracticeFeedback({
 
   // 3. 提交成功的轨迹保留态（提交后保留 560ms 的 trace）
   if (traceKeys.length > 0) {
-    const keycaps: Record<string, KeycapFeedback> = {};
-    traceKeys.slice(0, 2).forEach((key) => {
-      keycaps[key] = { status: "typed" };
-    });
+    const positions: PositionFeedback[] = traceKeys.slice(0, 2).map((key, position) => ({
+      position,
+      key,
+      status: "typed",
+    }));
 
     const tracePoints: TraceFeedbackPoint[] = traceKeys.slice(0, 2).map((key, position) => ({
-      key,
       position,
+      key,
       isError: false,
     }));
 
@@ -197,7 +223,9 @@ export function createPracticeFeedback({
       currentCorrectKey: "",
       breakdown: "",
       keyboardFeedback: {
-        keycaps,
+        positions,
+        guide: null,
+        keycaps: aggregateKeycaps(positions),
         trace: {
           points: tracePoints,
           hasError: false,
@@ -213,6 +241,8 @@ export function createPracticeFeedback({
     currentCorrectKey: "",
     breakdown: "",
     keyboardFeedback: {
+      positions: [],
+      guide: null,
       keycaps: {},
       trace: {
         points: [],

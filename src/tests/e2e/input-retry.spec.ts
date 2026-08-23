@@ -196,7 +196,7 @@ test("repeated-key 输入不破坏位置反馈与轨迹", async ({ page }) => {
   ).toHaveAttribute("data-trace-error", "true");
 });
 
-test("repeated-key 目标编码在第二键错误时正确引导第二键", async ({ page }) => {
+test("repeated-key 目标编码在第二键错误时 f 保持 typed 且显示 guide", async ({ page }) => {
   // 查找双键相同的汉字（如 "分" fen -> xiaohe "ff"）
   const fenIndex = CHARACTERS.findIndex((item) => item.pinyin === "fen");
   expect(fenIndex).toBeGreaterThanOrEqual(0);
@@ -209,11 +209,91 @@ test("repeated-key 目标编码在第二键错误时正确引导第二键", asyn
   await page.keyboard.type(`f${wrongSecond}`);
 
   await expect(page.locator("[data-wrong-feedback]")).toContainText("en→f");
-  await expect(page.locator(`button[data-keycap="f"] [data-correct-guide]`)).toBeVisible();
+  // f 必须保持 data-feedback="typed"
+  await expect(page.locator('button[data-keycap="f"]')).toHaveAttribute(
+    "data-feedback",
+    "typed",
+  );
+  // 同时 f 上显示 guide overlay
+  await expect(page.locator('button[data-keycap="f"] [data-correct-guide]')).toBeVisible();
+  // 错误的第二键为 error
   await expect(page.locator(`button[data-keycap="${wrongSecond}"]`)).toHaveAttribute(
     "data-feedback",
     "error",
   );
+});
+
+test("词组多步重试完整状态流: wrong first → retry correct first → retry wrong second → correct", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("#practice-input").waitFor({ state: "attached" });
+
+  await page.getByLabel("练习模式").click();
+  await page.getByRole("option", { name: "词组" }).click();
+
+  const phrase = page.locator("[data-practice-phrase]");
+  await expect(phrase).toHaveAttribute("data-phrase-index", "0");
+  const text = (await phrase.textContent()) ?? "";
+  test.skip([...text].length < 2, "当前词组不足两个字");
+
+  const answer = await currentAnswer(page);
+  const wrongFirst = wrongKeyAt(answer.accepted, 0);
+  const wrongSecond = wrongKeyAt(answer.accepted, 1);
+
+  // 1. wrong first
+  await page.keyboard.press(wrongFirst);
+  await expect(phrase).toHaveAttribute("data-phrase-index", "0");
+  await expect(phrase.locator("span").nth(0)).toHaveClass(/text-\[var\(--error\)\]/);
+  await expect(page.locator("[data-wrong-feedback]")).toBeVisible();
+  await expect(page.locator(`button[data-keycap="${wrongFirst}"]`)).toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+  await expect(
+    page.locator(`button[data-keycap="${answer.code[0]}"] [data-correct-guide]`),
+  ).toBeVisible();
+
+  // 2. retry correct first
+  await page.keyboard.press(answer.code[0]);
+  await expect(phrase).toHaveAttribute("data-phrase-index", "0");
+  await expect(phrase.locator("span").nth(0)).not.toHaveClass(/text-\[var\(--error\)\]/);
+  await expect(phrase.locator("span").nth(0)).toHaveClass(/bg-\[var\(--brand-soft\)\]/);
+  await expect(page.locator("[data-wrong-feedback]")).toHaveCount(0);
+  await expect(page.locator("[data-correct-guide]")).toHaveCount(0);
+  await expect(page.locator(`button[data-keycap="${answer.code[0]}"]`)).toHaveAttribute(
+    "data-feedback",
+    "typed",
+  );
+  await expect(page.locator(`button[data-keycap="${wrongFirst}"]`)).not.toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+
+  // 3. retry wrong second
+  await page.keyboard.press(wrongSecond);
+  await expect(phrase).toHaveAttribute("data-phrase-index", "0");
+  await expect(phrase.locator("span").nth(0)).toHaveClass(/text-\[var\(--error\)\]/);
+  await expect(page.locator("[data-wrong-feedback]")).toBeVisible();
+  await expect(page.locator(`button[data-keycap="${answer.code[0]}"]`)).toHaveAttribute(
+    "data-feedback",
+    "typed",
+  );
+  await expect(page.locator(`button[data-keycap="${wrongSecond}"]`)).toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+  await expect(
+    page.locator(`button[data-keycap="${answer.code[1]}"] [data-correct-guide]`),
+  ).toBeVisible();
+
+  // 4. correct submission for char 0
+  await page.keyboard.type(answer.code);
+  await expect(phrase).toHaveAttribute("data-phrase-index", "1", { timeout: 2_000 });
+  await expect(page.locator("[data-wrong-feedback]")).toHaveCount(0);
+  await expect(page.locator("[data-correct-guide]")).toHaveCount(0);
+  await expect(phrase.locator("span").nth(0)).toHaveClass(/text-muted-foreground/);
+  await expect(phrase.locator("span").nth(1)).toHaveClass(/bg-\[var\(--brand-soft\)\]/);
 });
 
 test("输入法 composing 状态不会阻断错误后的实体按键重输", async ({ page }) => {

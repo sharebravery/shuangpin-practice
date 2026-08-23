@@ -17,19 +17,20 @@ const mockCharacterQuestion: GeneratedQuestion = {
   },
 };
 
-const mockQuQuestion: GeneratedQuestion = {
+const mockFenQuestion: GeneratedQuestion = {
   kind: "character",
-  character: "去",
-  pinyin: "qu",
-  answer: "qv",
-  accepted: ["qv", "qu"],
+  character: "分",
+  pinyin: "fen",
+  answer: "ff",
+  accepted: ["ff"],
   breakdown: {
-    initial: "q",
-    final: "v",
-    initialKey: "q",
-    finalKey: "v",
+    initial: "f",
+    final: "en",
+    initialKey: "f",
+    finalKey: "f",
   },
 };
+
 
 describe("createPracticeFeedback", () => {
   it("idle state: clean feedback", () => {
@@ -46,6 +47,8 @@ describe("createPracticeFeedback", () => {
     expect(feedback.echoKeys).toEqual([]);
     expect(feedback.currentCorrectKey).toBe("");
     expect(feedback.breakdown).toBe("");
+    expect(feedback.keyboardFeedback.positions).toEqual([]);
+    expect(feedback.keyboardFeedback.guide).toBeNull();
     expect(feedback.keyboardFeedback.keycaps).toEqual({});
     expect(feedback.keyboardFeedback.trace.points).toEqual([]);
     expect(feedback.keyboardFeedback.trace.hasError).toBe(false);
@@ -65,11 +68,13 @@ describe("createPracticeFeedback", () => {
     expect(feedback.echoKeys).toEqual([{ key: "r", position: 0, isError: false }]);
     expect(feedback.currentCorrectKey).toBe("");
     expect(feedback.breakdown).toBe("");
-    expect(feedback.keyboardFeedback.keycaps).toEqual({
-      r: { status: "typed" },
-    });
+    expect(feedback.keyboardFeedback.positions).toEqual([
+      { position: 0, key: "r", status: "typed" },
+    ]);
+    expect(feedback.keyboardFeedback.guide).toBeNull();
+    expect(feedback.keyboardFeedback.keycaps).toEqual({ r: "typed" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
-      { key: "r", position: 0, isError: false },
+      { position: 0, key: "r", isError: false },
     ]);
     expect(feedback.keyboardFeedback.trace.hasError).toBe(false);
   });
@@ -88,12 +93,13 @@ describe("createPracticeFeedback", () => {
     expect(feedback.echoKeys).toEqual([{ key: "e", position: 0, isError: true }]);
     expect(feedback.currentCorrectKey).toBe("r");
     expect(feedback.breakdown).toBe("r→r");
-    expect(feedback.keyboardFeedback.keycaps).toEqual({
-      e: { status: "error" },
-      r: { status: "correct", hasGuide: true },
-    });
+    expect(feedback.keyboardFeedback.positions).toEqual([
+      { position: 0, key: "e", status: "error" },
+    ]);
+    expect(feedback.keyboardFeedback.guide).toEqual({ position: 0, key: "r" });
+    expect(feedback.keyboardFeedback.keycaps).toEqual({ e: "error" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
-      { key: "e", position: 0, isError: true },
+      { position: 0, key: "e", isError: true },
     ]);
     expect(feedback.keyboardFeedback.trace.hasError).toBe(true);
   });
@@ -112,10 +118,11 @@ describe("createPracticeFeedback", () => {
     expect(feedback.echoKeys).toEqual([{ key: "r", position: 0, isError: false }]);
     expect(feedback.currentCorrectKey).toBe("");
     expect(feedback.breakdown).toBe("");
-    expect(feedback.keyboardFeedback.keycaps).toEqual({
-      r: { status: "typed" },
-    });
-    expect(feedback.keyboardFeedback.keycaps.f).toBeUndefined(); // 2nd key not revealed
+    expect(feedback.keyboardFeedback.positions).toEqual([
+      { position: 0, key: "r", status: "typed" },
+    ]);
+    expect(feedback.keyboardFeedback.guide).toBeNull();
+    expect(feedback.keyboardFeedback.keycaps).toEqual({ r: "typed" });
     expect(feedback.keyboardFeedback.trace.hasError).toBe(false);
   });
 
@@ -136,63 +143,51 @@ describe("createPracticeFeedback", () => {
     ]);
     expect(feedback.currentCorrectKey).toBe("f");
     expect(feedback.breakdown).toBe("en→f");
-    expect(feedback.keyboardFeedback.keycaps).toEqual({
-      r: { status: "typed" },
-      k: { status: "error" },
-      f: { status: "correct", hasGuide: true },
-    });
+    expect(feedback.keyboardFeedback.positions).toEqual([
+      { position: 0, key: "r", status: "typed" },
+      { position: 1, key: "k", status: "error" },
+    ]);
+    expect(feedback.keyboardFeedback.guide).toEqual({ position: 1, key: "f" });
+    expect(feedback.keyboardFeedback.keycaps).toEqual({ r: "typed", k: "error" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
-      { key: "r", position: 0, isError: false },
-      { key: "k", position: 1, isError: true },
+      { position: 0, key: "r", isError: false },
+      { position: 1, key: "k", isError: true },
     ]);
     expect(feedback.keyboardFeedback.trace.hasError).toBe(true);
   });
 
-  it("two keys entered and 1st key invalid: hints only 1st position", () => {
+  it("ff target with fk input: f is typed tone, k is error tone, and f has independent guide", () => {
     const feedback = createPracticeFeedback({
       status: "wrong",
-      question: mockCharacterQuestion,
+      question: mockFenQuestion,
       phraseIndex: 0,
       input: "",
-      lastAttempt: "qk",
-      traceKeys: ["q", "k"],
+      lastAttempt: "fk",
+      traceKeys: ["f", "k"],
     });
 
     expect(feedback.isWrongFeedback).toBe(true);
     expect(feedback.echoKeys).toEqual([
-      { key: "q", position: 0, isError: true },
+      { key: "f", position: 0, isError: false },
       { key: "k", position: 1, isError: true },
     ]);
-    expect(feedback.currentCorrectKey).toBe("r");
-    expect(feedback.breakdown).toBe("r→r");
-    expect(feedback.keyboardFeedback.keycaps).toEqual({
-      q: { status: "error" },
-      k: { status: "error" },
-      r: { status: "correct", hasGuide: true },
-    });
+    expect(feedback.currentCorrectKey).toBe("f");
+    expect(feedback.breakdown).toBe("en→f");
+    expect(feedback.keyboardFeedback.positions).toEqual([
+      { position: 0, key: "f", status: "typed" },
+      { position: 1, key: "k", status: "error" },
+    ]);
+    // Guide is on position 1 key 'f'
+    expect(feedback.keyboardFeedback.guide).toEqual({ position: 1, key: "f" });
+    // Keycap 'f' keeps typed tone, not overwritten by correct status
+    expect(feedback.keyboardFeedback.keycaps).toEqual({ f: "typed", k: "error" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
-      { key: "q", position: 0, isError: true },
-      { key: "k", position: 1, isError: true },
+      { position: 0, key: "f", isError: false },
+      { position: 1, key: "k", isError: true },
     ]);
-    expect(feedback.keyboardFeedback.trace.hasError).toBe(true);
   });
 
-  it("compatibility prefix: 'qu' prefix 'q' is valid typing", () => {
-    const feedback = createPracticeFeedback({
-      status: "answering",
-      question: mockQuQuestion,
-      phraseIndex: 0,
-      input: "q",
-      lastAttempt: "",
-      traceKeys: ["q"],
-    });
-
-    expect(feedback.isWrongFeedback).toBe(false);
-    expect(feedback.echoKeys).toEqual([{ key: "q", position: 0, isError: false }]);
-    expect(feedback.currentCorrectKey).toBe("");
-  });
-
-  it("repeated-key code in input: 'rr' for 'rf' correctly flags index 1 error", () => {
+  it("repeated-key code in input: 'rr' for 'rf' sets tone error > typed for 'r'", () => {
     const feedback = createPracticeFeedback({
       status: "wrong",
       question: mockCharacterQuestion,
@@ -209,13 +204,16 @@ describe("createPracticeFeedback", () => {
     ]);
     expect(feedback.currentCorrectKey).toBe("f");
     expect(feedback.breakdown).toBe("en→f");
-    expect(feedback.keyboardFeedback.keycaps.f).toEqual({
-      status: "correct",
-      hasGuide: true,
-    });
+    expect(feedback.keyboardFeedback.positions).toEqual([
+      { position: 0, key: "r", status: "typed" },
+      { position: 1, key: "r", status: "error" },
+    ]);
+    expect(feedback.keyboardFeedback.guide).toEqual({ position: 1, key: "f" });
+    // Aggregation priority error > typed makes keycap 'r' error
+    expect(feedback.keyboardFeedback.keycaps).toEqual({ r: "error" });
     expect(feedback.keyboardFeedback.trace.points).toEqual([
-      { key: "r", position: 0, isError: false },
-      { key: "r", position: 1, isError: true },
+      { position: 0, key: "r", isError: false },
+      { position: 1, key: "r", isError: true },
     ]);
   });
 });

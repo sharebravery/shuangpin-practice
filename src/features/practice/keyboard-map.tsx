@@ -88,7 +88,7 @@ export function KeyboardMap({
   const data = SCHEME_DATA[schemeId] ?? { initials: {}, finals: {} };
   const content = buildKeyContent(data);
 
-  const { trace, keycaps } = feedback;
+  const { trace, keycaps, guide } = feedback;
 
   const fieldRef = useRef<HTMLDivElement>(null);
   const [traceGeometry, setTraceGeometry] = useState<TraceGeometry>({
@@ -259,12 +259,10 @@ export function KeyboardMap({
             >
               {row.map((key) => {
                 const keyContent = content[key];
-                const keyFeedback = keycaps[key];
-                const feedbackStatus = keyFeedback?.status;
-                const isCorrect = feedbackStatus === "correct";
-                const isError = feedbackStatus === "error";
-                const isTyped = feedbackStatus === "typed";
-                const showCorrectGuide = Boolean(keyFeedback?.hasGuide);
+                const tone = keycaps[key];
+                const isError = tone === "error";
+                const isTyped = tone === "typed";
+                const showCorrectGuide = guide?.key === key;
                 const isActive = activeKey === key;
 
                 return (
@@ -277,7 +275,7 @@ export function KeyboardMap({
                     aria-label={`键位 ${key}${keyContent ? `: ${[...keyContent.initials, ...keyContent.finals.map(displayFinal)].join(", ")}` : ""}`}
                     data-keycap={key}
                     data-active={isActive ? "true" : undefined}
-                    data-feedback={feedbackStatus}
+                    data-feedback={tone}
                     className={cn(
                       "group relative shrink-0 select-none border transition-[transform,background-color,border-color,box-shadow] duration-100",
                       layout === "score" &&
@@ -287,17 +285,13 @@ export function KeyboardMap({
 
                       layout === "score" &&
                         !disabled &&
-                        !isCorrect &&
+                        !isTyped &&
                         !isError &&
                         "hover:bg-[var(--brand-soft)]/55",
                       layout === "score" &&
                         isTyped &&
-                        !isCorrect &&
                         !isError &&
                         "border-[var(--brand)]/35 bg-[var(--brand-soft)]/45",
-                      layout === "score" &&
-                        isCorrect &&
-                        "border-[var(--correct)] bg-[var(--correct-soft)]",
                       layout === "score" &&
                         isError &&
                         "border-[var(--error)] bg-[var(--error-soft)]",
@@ -305,17 +299,13 @@ export function KeyboardMap({
 
                       layout === "keyboard" &&
                         !disabled &&
-                        !isCorrect &&
+                        !isTyped &&
                         !isError &&
                         "hover:border-[var(--brand)]/55 hover:bg-[var(--key-hover)] hover:shadow-md",
                       layout === "keyboard" &&
                         isTyped &&
-                        !isCorrect &&
                         !isError &&
                         "border-[var(--brand)]/70 bg-[var(--brand-soft)]",
-                      layout === "keyboard" &&
-                        isCorrect &&
-                        "border-[var(--correct)] bg-[var(--correct-soft)]",
                       layout === "keyboard" &&
                         isError &&
                         "border-[var(--error)] bg-[var(--error-soft)]",
@@ -329,12 +319,14 @@ export function KeyboardMap({
                         className={cn(
                           "pointer-events-none absolute bottom-2 left-3 right-3 h-px origin-center scale-x-[0.38] bg-border/70 opacity-0 transition-all duration-150",
                           !disabled && "group-hover:scale-x-100 group-hover:opacity-100",
-                          (isTyped || isActive) &&
+                          isTyped &&
+                            !isError &&
                             "scale-x-100 bg-[var(--brand)] opacity-100",
-                          isCorrect &&
-                            "scale-x-100 bg-[var(--correct)] opacity-100",
                           isError &&
                             "scale-x-100 bg-[var(--error)] opacity-100",
+                          isActive &&
+                            !isError &&
+                            "scale-x-100 bg-[var(--brand)] opacity-100",
                         )}
                       />
                     )}

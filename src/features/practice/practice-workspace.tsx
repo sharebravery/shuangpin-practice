@@ -225,21 +225,16 @@ export function PracticeWorkspace() {
         return;
       }
 
-      if (
-        event.key === "Escape" &&
-        canAnswer(session.status) &&
-        (curInput !== "" || lastAttempt !== "")
-      ) {
+      if (event.key === "Escape" && canAnswer(session.status) && curInput !== "") {
         event.preventDefault();
         clearInput();
-        setLastAttempt("");
         setTraceKeys([]);
       }
     };
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [clearInput, lastAttempt, processKey]);
+  }, [clearInput, processKey]);
 
   useEffect(() => {
     const restore = () => {
