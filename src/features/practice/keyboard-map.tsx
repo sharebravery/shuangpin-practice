@@ -6,6 +6,7 @@ import { usePracticeStore } from "@/stores/practice-store";
 import { SCHEMES } from "@/data/schemes";
 import type { PracticeLayout } from "@/lib/shuangpin/types";
 import { cn } from "@/lib/utils";
+import type { KeyboardFeedbackModel } from "./feedback";
 
 const KEYBOARD_ROWS = [
   ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
@@ -40,6 +41,7 @@ interface TracePoint {
   x: number;
   y: number;
   index: number;
+  isError: boolean;
 }
 
 interface TraceGeometry {
@@ -65,15 +67,11 @@ function buildKeyContent(scheme: {
   return map;
 }
 
-interface KeyboardMapProps {
+export interface KeyboardMapProps {
   layout: PracticeLayout;
   showTrace: boolean;
   activeKey: string | null;
-  typedKeys: string[];
-  traceKeys: string[];
-  traceErrorIndexes: number[];
-  correctKeys: string[];
-  errorKeys: string[];
+  feedback: KeyboardFeedbackModel;
   onKeyClick: (key: string) => void;
   disabled: boolean;
 }
@@ -82,11 +80,7 @@ export function KeyboardMap({
   layout,
   showTrace,
   activeKey,
-  typedKeys,
-  traceKeys,
-  traceErrorIndexes,
-  correctKeys,
-  errorKeys,
+  feedback,
   onKeyClick,
   disabled,
 }: KeyboardMapProps) {
@@ -94,11 +88,7 @@ export function KeyboardMap({
   const data = SCHEME_DATA[schemeId] ?? { initials: {}, finals: {} };
   const content = buildKeyContent(data);
 
-  const typedSet = new Set(typedKeys);
-  const correctSet = new Set(correctKeys);
-  const errorSet = new Set(errorKeys);
-  const traceErrorSet = new Set(traceErrorIndexes);
-  const showingWrongAnswer = errorKeys.length > 0;
+  const { trace, keycaps } = feedback;
 
   const fieldRef = useRef<HTMLDivElement>(null);
   const [traceGeometry, setTraceGeometry] = useState<TraceGeometry>({
@@ -107,7 +97,7 @@ export function KeyboardMap({
   });
 
   const updateTrace = useCallback(() => {
-    if (!showTrace || traceKeys.length === 0 || !fieldRef.current) {
+    if (!showTrace || trace.points.length === 0 || !fieldRef.current) {
       setTraceGeometry({ path: null, points: [] });
       return;
     }
@@ -116,16 +106,17 @@ export function KeyboardMap({
     const fieldRect = field.getBoundingClientRect();
     const points: TracePoint[] = [];
 
-    for (const [index, key] of traceKeys.slice(0, 2).entries()) {
+    for (const point of trace.points.slice(0, 2)) {
       const element = field.querySelector<HTMLElement>(
-        `[data-keycap="${CSS.escape(key)}"]`,
+        `[data-keycap="${CSS.escape(point.key)}"]`,
       );
       if (!element) continue;
       const rect = element.getBoundingClientRect();
       points.push({
         x: rect.left - fieldRect.left + rect.width / 2,
         y: rect.top - fieldRect.top + rect.height / 2,
-        index,
+        index: point.position,
+        isError: point.isError,
       });
     }
 
@@ -135,8 +126,8 @@ export function KeyboardMap({
     }
 
     const [first, second] = points;
-    const firstKey = traceKeys[0];
-    const secondKey = traceKeys[1];
+    const firstKey = trace.points[0]?.key;
+    const secondKey = trace.points[1]?.key;
 
     if (firstKey === secondKey) {
       const firstElement = field.querySelector<HTMLElement>(
@@ -159,7 +150,7 @@ export function KeyboardMap({
       points,
       path: `M ${first.x} ${first.y} C ${first.x + dx * 0.28} ${first.y - bend}, ${second.x - dx * 0.2} ${second.y + bend * 0.45}, ${second.x} ${second.y}`,
     });
-  }, [showTrace, traceKeys]);
+  }, [showTrace, trace]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(updateTrace);
@@ -170,7 +161,6 @@ export function KeyboardMap({
     };
   }, [layout, updateTrace]);
 
-  const traceHasError = traceErrorIndexes.length > 0;
   const isGridLayout = layout === "score";
 
   return (
@@ -201,7 +191,7 @@ export function KeyboardMap({
                 pathLength="1"
                 className={cn(
                   "animate-[trace-draw_260ms_cubic-bezier(.22,.8,.2,1)_both] fill-none stroke-[1.8] opacity-85 [filter:drop-shadow(0_0_5px_color-mix(in_srgb,currentColor_28%,transparent))] [stroke-dasharray:1] [stroke-dashoffset:1]",
-                  traceHasError
+                  trace.hasError
                     ? "stroke-[var(--error)] text-[var(--error)]"
                     : "stroke-[var(--brand)] text-[var(--brand)]",
                 )}
@@ -209,13 +199,12 @@ export function KeyboardMap({
             )}
 
             {traceGeometry.points.map((point) => {
-              const error = traceErrorSet.has(point.index);
-              const tone = error ? "var(--error)" : "var(--brand)";
+              const tone = point.isError ? "var(--error)" : "var(--brand)";
               return (
                 <g
                   key={`${point.index}-${point.x}-${point.y}`}
                   data-trace-point
-                  data-trace-error={error ? "true" : "false"}
+                  data-trace-error={point.isError ? "true" : "false"}
                 >
                   <circle
                     cx={point.x}
@@ -270,11 +259,13 @@ export function KeyboardMap({
             >
               {row.map((key) => {
                 const keyContent = content[key];
-                const isCorrect = correctSet.has(key);
-                const isError = errorSet.has(key) && !isCorrect;
-                const isTyped = typedSet.has(key);
+                const keyFeedback = keycaps[key];
+                const feedbackStatus = keyFeedback?.status;
+                const isCorrect = feedbackStatus === "correct";
+                const isError = feedbackStatus === "error";
+                const isTyped = feedbackStatus === "typed";
+                const showCorrectGuide = Boolean(keyFeedback?.hasGuide);
                 const isActive = activeKey === key;
-                const showCorrectGuide = showingWrongAnswer && isCorrect;
 
                 return (
                   <button
@@ -286,15 +277,7 @@ export function KeyboardMap({
                     aria-label={`键位 ${key}${keyContent ? `: ${[...keyContent.initials, ...keyContent.finals.map(displayFinal)].join(", ")}` : ""}`}
                     data-keycap={key}
                     data-active={isActive ? "true" : undefined}
-                    data-feedback={
-                      isError
-                        ? "error"
-                        : isCorrect
-                          ? "correct"
-                          : isTyped
-                            ? "typed"
-                            : undefined
-                    }
+                    data-feedback={feedbackStatus}
                     className={cn(
                       "group relative shrink-0 select-none border transition-[transform,background-color,border-color,box-shadow] duration-100",
                       layout === "score" &&

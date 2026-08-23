@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { CHARACTERS } from "../../data/characters";
 import { getScheme } from "../../data/schemes";
-import { encodeSyllable } from "../../lib/shuangpin/encode";
+import { encodeSyllable, encodeSyllableDetailed } from "../../lib/shuangpin/encode";
 
 const PRACTICE_KEYS = [
   "q", "w", "e", "r", "t", "y", "u", "i", "o", "p",
@@ -16,8 +17,40 @@ async function currentCode(page: Page): Promise<string> {
   return encoded.ok ? encoded.code : "";
 }
 
+async function currentAnswer(page: Page) {
+  const pinyin = (await page.locator("[data-practice-pinyin]").textContent()) ?? "";
+  const encoded = encodeSyllableDetailed(pinyin, getScheme("xiaohe")!);
+  expect(encoded.ok).toBe(true);
+  if (!encoded.ok) throw new Error(encoded.reason);
+  return encoded;
+}
+
 function guaranteedWrongKey(answer: string): string {
   return PRACTICE_KEYS.find((key) => !answer.includes(key)) ?? "q";
+}
+
+function wrongKeyAt(accepted: string[], index: number): string {
+  const acceptedKeys = new Set(accepted.map((answer) => answer[index]).filter(Boolean));
+  return PRACTICE_KEYS.find((key) => !acceptedKeys.has(key)) ?? "q";
+}
+
+async function loadCharacterAt(page: Page, index: number) {
+  await page.goto("/");
+  await page.locator("#practice-input").waitFor({ state: "attached" });
+
+  await page.evaluate(
+    ({ selectedIndex, total }) => {
+      Math.random = () => (selectedIndex + 0.5) / total;
+    },
+    { selectedIndex: index, total: CHARACTERS.length },
+  );
+
+  await page.getByLabel("练习模式").click();
+  await page.getByRole("option", { name: "键位" }).click();
+  await page.getByLabel("练习模式").click();
+  await page.getByRole("option", { name: "单字" }).click();
+
+  await expect(page.locator("[data-practice-pinyin]")).toHaveText(CHARACTERS[index]!.pinyin);
 }
 
 async function pressPhysicalWhileComposing(page: Page, key: string) {
@@ -54,6 +87,133 @@ test("答错后输入立即归零，可直接重输当前字", async ({ page }) 
 
   await expect(page.getByText(/已练\s*1/)).toBeVisible({ timeout: 2_000 });
   await expect(input).toHaveValue("");
+});
+
+test("第一键错 → retry 正确第一键，旧错误完全消失且不泄露第二键", async ({ page }) => {
+  await loadCharacterAt(page, 0); // "人" (ren, xiaohe code: "rf")
+
+  const answer = await currentAnswer(page);
+  const wrongFirst = wrongKeyAt(answer.accepted, 0);
+  await page.keyboard.press(wrongFirst);
+
+  // 出错状态展示
+  await expect(page.locator("[data-wrong-feedback]")).toBeVisible();
+  await expect(page.locator(`button[data-keycap="${wrongFirst}"]`)).toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+  await expect(page.locator("[data-correct-guide]")).toHaveCount(1);
+
+  // retry 阶段键入正确第一键
+  await page.keyboard.press(answer.code[0]);
+
+  // 验证：旧错误展示退出，不泄露第二键
+  await expect(page.locator("#practice-input")).toHaveValue(answer.code[0]);
+  await expect(page.locator("[data-wrong-feedback]")).toHaveCount(0);
+  await expect(page.locator(`button[data-keycap="${wrongFirst}"]`)).not.toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+  await expect(page.locator(`button[data-keycap="${answer.code[0]}"]`)).toHaveAttribute(
+    "data-feedback",
+    "typed",
+  );
+  await expect(page.locator("[data-correct-guide]")).toHaveCount(0);
+});
+
+test("retry 第二键再次错误，第一键保持 typed 且只提示第二键", async ({ page }) => {
+  await loadCharacterAt(page, 0); // "人" ("rf")
+
+  const answer = await currentAnswer(page);
+  const wrongFirst = wrongKeyAt(answer.accepted, 0);
+  const wrongSecond = wrongKeyAt(answer.accepted, 1);
+
+  // 第一次：第一键错
+  await page.keyboard.press(wrongFirst);
+  await expect(page.locator("[data-wrong-feedback]")).toBeVisible();
+
+  // retry：打对第一键，打错第二键
+  await page.keyboard.press(answer.code[0]);
+  await page.keyboard.press(wrongSecond);
+
+  // 验证：第一键保持 typed，第二键 error，只提示第二键
+  await expect(page.locator("[data-wrong-feedback]")).toContainText("en→f");
+  await expect(page.locator("[data-wrong-feedback]")).not.toContainText("r→r");
+  await expect(page.locator(`button[data-keycap="${answer.code[0]}"]`)).toHaveAttribute(
+    "data-feedback",
+    "typed",
+  );
+  await expect(page.locator(`button[data-keycap="${wrongSecond}"]`)).toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+  await expect(page.locator("[data-correct-guide]")).toHaveCount(1);
+  await expect(
+    page.locator(`button[data-keycap="${answer.code[1]}"] [data-correct-guide]`),
+  ).toBeVisible();
+});
+
+test("初次第一键正确、第二键错误与 retry 保持一致视觉语义", async ({ page }) => {
+  await loadCharacterAt(page, 0); // "人" ("rf")
+
+  const answer = await currentAnswer(page);
+  const wrongSecond = wrongKeyAt(answer.accepted, 1);
+
+  await page.keyboard.type(`${answer.code[0]}${wrongSecond}`);
+
+  await expect(page.locator("[data-wrong-feedback]")).toContainText("en→f");
+  await expect(page.locator(`button[data-keycap="${answer.code[0]}"]`)).toHaveAttribute(
+    "data-feedback",
+    "typed",
+  );
+  await expect(page.locator(`button[data-keycap="${wrongSecond}"]`)).toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
+  await expect(page.locator("[data-correct-guide]")).toHaveCount(1);
+  await expect(
+    page.locator(`button[data-keycap="${answer.code[1]}"] [data-correct-guide]`),
+  ).toBeVisible();
+});
+
+test("repeated-key 输入不破坏位置反馈与轨迹", async ({ page }) => {
+  await loadCharacterAt(page, 0); // "人" ("rf")
+
+  const answer = await currentAnswer(page);
+  expect(answer.code).toBe("rf");
+
+  // 输入重复按键 "rr"
+  await page.keyboard.type("rr");
+
+  await expect(page.locator("[data-wrong-feedback]")).toContainText("en→f");
+  await expect(page.locator(`button[data-keycap="f"] [data-correct-guide]`)).toBeVisible();
+  await expect(page.locator("[data-input-trace] [data-trace-point]")).toHaveCount(2);
+  await expect(
+    page.locator("[data-input-trace] [data-trace-point]").nth(0),
+  ).toHaveAttribute("data-trace-error", "false");
+  await expect(
+    page.locator("[data-input-trace] [data-trace-point]").nth(1),
+  ).toHaveAttribute("data-trace-error", "true");
+});
+
+test("repeated-key 目标编码在第二键错误时正确引导第二键", async ({ page }) => {
+  // 查找双键相同的汉字（如 "分" fen -> xiaohe "ff"）
+  const fenIndex = CHARACTERS.findIndex((item) => item.pinyin === "fen");
+  expect(fenIndex).toBeGreaterThanOrEqual(0);
+  await loadCharacterAt(page, fenIndex);
+
+  const answer = await currentAnswer(page);
+  expect(answer.code).toBe("ff");
+
+  const wrongSecond = wrongKeyAt(answer.accepted, 1);
+  await page.keyboard.type(`f${wrongSecond}`);
+
+  await expect(page.locator("[data-wrong-feedback]")).toContainText("en→f");
+  await expect(page.locator(`button[data-keycap="f"] [data-correct-guide]`)).toBeVisible();
+  await expect(page.locator(`button[data-keycap="${wrongSecond}"]`)).toHaveAttribute(
+    "data-feedback",
+    "error",
+  );
 });
 
 test("输入法 composing 状态不会阻断错误后的实体按键重输", async ({ page }) => {
@@ -114,4 +274,21 @@ test("第二键误按到第一位时立即判错并清空，不占用第二位",
 
   await expect(page.getByText(/已练\s*1/)).toBeVisible({ timeout: 2_000 });
   await expect(input).toHaveValue("");
+});
+
+test("答错后纠正统计 streak 归零，仅累计已练题数", async ({ page }) => {
+  await loadCharacterAt(page, 0);
+
+  const answer = await currentAnswer(page);
+  const wrongFirst = wrongKeyAt(answer.accepted, 0);
+
+  // 答错
+  await page.keyboard.press(wrongFirst);
+  await expect(page.getByText(/已练\s*0/)).toBeVisible();
+  await expect(page.getByText(/连击\s*0/)).toBeVisible();
+
+  // 纠正答对
+  await page.keyboard.type(answer.code);
+  await expect(page.getByText(/已练\s*1/)).toBeVisible({ timeout: 2_000 });
+  await expect(page.getByText(/连击\s*0/)).toBeVisible();
 });

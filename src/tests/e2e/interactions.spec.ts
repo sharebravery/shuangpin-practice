@@ -25,10 +25,6 @@ async function currentAnswer(page: Page) {
   return encoded;
 }
 
-function guaranteedWrongKey(answer: string): string {
-  return PRACTICE_KEYS.find((key) => !answer.includes(key)) ?? "q";
-}
-
 function wrongKeyAt(accepted: string[], index: number): string {
   const acceptedKeys = new Set(accepted.map((answer) => answer[index]).filter(Boolean));
   return PRACTICE_KEYS.find((key) => !acceptedKeys.has(key)) ?? "q";

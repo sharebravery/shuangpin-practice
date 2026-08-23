@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { usePracticeStore } from "@/stores/practice-store";
 import { isAcceptedPrefix } from "@/lib/shuangpin/validate";
@@ -9,6 +9,7 @@ import { PracticePrompt } from "./practice-prompt";
 import { PracticeInput, focusPracticeInput, PRACTICE_INPUT_ID } from "./practice-input";
 import { PracticeStats } from "./practice-stats";
 import { KeyboardMap } from "./keyboard-map";
+import { createPracticeFeedback } from "./feedback";
 
 const TRACE_HOLD_MS = 560;
 const ACTIVE_KEY_TIMEOUT_MS = 150;
@@ -36,10 +37,6 @@ function inOverlay(el: HTMLElement | null): boolean {
 function isEditableAwayFromPractice(el: HTMLElement | null): boolean {
   if (!el || el.id === PRACTICE_INPUT_ID) return false;
   return !!el.closest("input, textarea, [contenteditable='true']");
-}
-
-function displayPart(value: string): string {
-  return value.replaceAll("v", "ü");
 }
 
 function canAnswer(status: string): boolean {
@@ -104,10 +101,13 @@ export function PracticeWorkspace() {
   );
 
   const expectedLength = question?.kind === "mapping" ? 1 : 2;
-  const acceptedAnswers =
-    question?.kind === "phrase"
-      ? question.charAccepted[phraseIndex] ?? []
-      : question?.accepted ?? [];
+  const acceptedAnswers = useMemo(
+    () =>
+      question?.kind === "phrase"
+        ? question.charAccepted[phraseIndex] ?? []
+        : question?.accepted ?? [],
+    [question, phraseIndex],
+  );
   const inputDisabled = !canAnswer(status);
 
   const flashKey = useCallback((key: string) => {
@@ -157,6 +157,10 @@ export function PracticeWorkspace() {
         traceTimerRef.current = null;
       }
 
+      if (lastAttempt) {
+        setLastAttempt("");
+      }
+
       inputRef.current = nextInput;
       setInput(nextInput);
       setTraceKeys(visualKeys);
@@ -173,7 +177,7 @@ export function PracticeWorkspace() {
         submitAttempt(nextInput);
       }
     },
-    [acceptedAnswers, expectedLength, flashKey, submitAttempt],
+    [acceptedAnswers, expectedLength, flashKey, lastAttempt, submitAttempt],
   );
 
   const processKey = useCallback(
@@ -221,16 +225,21 @@ export function PracticeWorkspace() {
         return;
       }
 
-      if (event.key === "Escape" && canAnswer(session.status) && curInput !== "") {
+      if (
+        event.key === "Escape" &&
+        canAnswer(session.status) &&
+        (curInput !== "" || lastAttempt !== "")
+      ) {
         event.preventDefault();
         clearInput();
+        setLastAttempt("");
         setTraceKeys([]);
       }
     };
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [clearInput, processKey]);
+  }, [clearInput, lastAttempt, processKey]);
 
   useEffect(() => {
     const restore = () => {
@@ -257,43 +266,18 @@ export function PracticeWorkspace() {
     };
   }, []);
 
-  const answerStr =
-    question?.kind === "phrase"
-      ? question.charCodes[phraseIndex] ?? ""
-      : question?.answer ?? "";
-  const answerChars = answerStr.split("");
-  const showingWrongAttempt = status === "wrong" && input === "" && lastAttempt !== "";
-  const echoKeys = input
-    ? input.split("")
-    : showingWrongAttempt
-      ? lastAttempt.split("")
-      : [];
-
-  const currentErrorIndex = showingWrongAttempt
-    ? echoKeys.findIndex((key, index) => key !== answerChars[index])
-    : -1;
-  const currentCorrectKey =
-    currentErrorIndex >= 0 ? (answerChars[currentErrorIndex] ?? "") : "";
-  const errorKeys = showingWrongAttempt
-    ? echoKeys.filter((key, index) => key !== answerChars[index])
-    : [];
-  const correctKeys = currentCorrectKey ? [currentCorrectKey] : [];
-  const traceErrorIndexes = showingWrongAttempt
-    ? echoKeys
-        .map((key, index) => (key !== answerChars[index] ? index : -1))
-        .filter((index) => index >= 0)
-    : [];
-
-  const breakdown =
-    status === "wrong" && question?.kind === "character" && currentErrorIndex >= 0
-      ? currentErrorIndex === 0
-        ? question.breakdown.initial
-          ? `${displayPart(question.breakdown.initial)}→${question.breakdown.initialKey}`
-          : ""
-        : question.breakdown.final
-          ? `${displayPart(question.breakdown.final)}→${question.breakdown.finalKey}`
-          : ""
-      : "";
+  const feedback = useMemo(
+    () =>
+      createPracticeFeedback({
+        status,
+        question,
+        phraseIndex,
+        input,
+        lastAttempt,
+        traceKeys,
+      }),
+    [status, question, phraseIndex, input, lastAttempt, traceKeys],
+  );
 
   return (
     <div
@@ -316,43 +300,40 @@ export function PracticeWorkspace() {
       </div>
 
       <div className="relative mt-3 flex min-h-[218px] w-full flex-col items-center justify-center py-2 sm:mt-5 sm:min-h-[238px] sm:py-3">
-        <PracticePrompt />
+        <PracticePrompt isWrongFeedback={feedback.isWrongFeedback} />
 
         <div
           className="flex h-16 items-center justify-center gap-6 font-mono text-[2.45rem] font-bold tracking-wide text-[var(--brand)] sm:h-[68px] sm:gap-7 sm:text-[2.7rem]"
           aria-live="polite"
           aria-atomic="true"
         >
-          {echoKeys.map((key, index) => {
-            const isWrongKey = showingWrongAttempt && key !== answerChars[index];
-            return (
-              <span
-                key={`${index}-${key}`}
-                className={
-                  isWrongKey
-                    ? "animate-in fade-in slide-in-from-bottom-1 text-[var(--error)] duration-150"
-                    : "animate-in fade-in slide-in-from-bottom-1 duration-150"
-                }
-              >
-                {key}
-              </span>
-            );
-          })}
+          {feedback.echoKeys.map((item) => (
+            <span
+              key={`${item.position}-${item.key}`}
+              className={
+                item.isError
+                  ? "animate-in fade-in slide-in-from-bottom-1 text-[var(--error)] duration-150"
+                  : "animate-in fade-in slide-in-from-bottom-1 duration-150"
+              }
+            >
+              {item.key}
+            </span>
+          ))}
         </div>
 
         <div className="flex h-[18px] items-center justify-center font-mono text-[0.68rem] text-muted-foreground">
-          {status === "wrong" && currentCorrectKey && (
+          {feedback.isWrongFeedback && feedback.currentCorrectKey && (
             <span data-wrong-feedback>
               正确&nbsp;
               <span
                 data-current-correct-key
                 className="font-semibold text-[var(--correct)]"
               >
-                {currentCorrectKey}
+                {feedback.currentCorrectKey}
               </span>
-              {breakdown && (
+              {feedback.breakdown && (
                 <span data-current-breakdown className="ml-2 text-muted-foreground/80">
-                  · {breakdown}
+                  · {feedback.breakdown}
                 </span>
               )}
             </span>
@@ -373,11 +354,7 @@ export function PracticeWorkspace() {
             layout={layout}
             showTrace={showTrace}
             activeKey={activeKey}
-            typedKeys={echoKeys.length > 0 ? echoKeys : traceKeys}
-            traceKeys={traceKeys}
-            traceErrorIndexes={traceErrorIndexes}
-            correctKeys={correctKeys}
-            errorKeys={errorKeys}
+            feedback={feedback.keyboardFeedback}
             onKeyClick={processKey}
             disabled={inputDisabled}
           />

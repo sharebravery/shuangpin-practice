@@ -3,7 +3,11 @@
 import { usePracticeStore } from "@/stores/practice-store";
 import { cn } from "@/lib/utils";
 
-export function PracticePrompt() {
+interface PracticePromptProps {
+  isWrongFeedback?: boolean;
+}
+
+export function PracticePrompt({ isWrongFeedback = false }: PracticePromptProps) {
   const question = usePracticeStore((s) => s.session.question);
   const status = usePracticeStore((s) => s.session.status);
   const phraseIndex = usePracticeStore((s) => s.session.phraseIndex);
@@ -25,8 +29,6 @@ export function PracticePrompt() {
       </div>
     );
   }
-
-  const wrong = status === "wrong";
 
   return (
     <div className="flex h-24 w-full flex-col items-center justify-center sm:h-[104px]">
@@ -75,7 +77,7 @@ export function PracticePrompt() {
                   "transition-colors",
                   i === phraseIndex && "rounded px-0.5",
                   i === phraseIndex &&
-                    (wrong
+                    (isWrongFeedback
                       ? "bg-[var(--error-soft)] text-[var(--error)]"
                       : "bg-[var(--brand-soft)]"),
                   i < phraseIndex && "text-muted-foreground/35",
