@@ -74,11 +74,11 @@ test("答错后清空真实输入框并可直接重输", async ({ page }) => {
   expect(result.ok).toBe(true);
   if (!result.ok) return;
 
-  const wrong = ["zz", "xx", "qq", "aa"].find(
-    (candidate) => !result.accepted.includes(candidate),
-  );
-  expect(wrong).toBeTruthy();
-  if (!wrong) return;
+  const acceptedInitialKeys = new Set(result.accepted.map((a) => a[0]));
+  const wrongKey = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "a", "s", "d", "f", "g", "h", "j", "k", "l", "z", "x", "c", "v", "b", "n", "m"].find(
+    (k) => !acceptedInitialKeys.has(k),
+  ) ?? "q";
+  const wrong = wrongKey.repeat(2);
 
   await dispatchNativeInput(page, wrong);
   await expect(input).toHaveValue("");
